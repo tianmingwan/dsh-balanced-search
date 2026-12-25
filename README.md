@@ -1,13 +1,16 @@
 # dsh-balanced-search
 
-**English:** A balanced web search plugin / MCP server that round-robins across **Keenable (Keen Search) / Exa / Tavily / Firecrawl / AnySearch / TinyFish** — six independent search & fetch backends — and automatically fails over to the next provider. Returns normalized titles, links, and content summaries.
+**English:** A balanced web search & fetch plugin (for **DeepSeek Harness** and **OpenCode**) / MCP server that round-robins across **Keenable (Keen Search) / Exa / Tavily / Firecrawl / AnySearch / TinyFish** — six independent search & fetch backends — and automatically fails over to the next provider. Returns normalized titles, links, and content summaries.
 
-**中文：** 均衡搜索插件 / MCP 服务器：把 **Keenable（Keen Search）/ Exa / Tavily / Firecrawl / AnySearch / TinyFish** 六个搜索 / 抓取 API **轮流调用**（round-robin），某个服务失败时**自动切换下一个**，统一返回标题 / 链接 / 摘要。
+**中文：** 均衡搜索插件 / MCP 服务器（同时支持 **DeepSeek Harness** 与 **OpenCode**）：把 **Keenable（Keen Search）/ Exa / Tavily / Firecrawl / AnySearch / TinyFish** 六个搜索 / 抓取 API **轮流调用**（round-robin），某个服务失败时**自动切换下一个**，统一返回标题 / 链接 / 摘要。
 
-This repository provides two forms / 本仓库同时提供两种形态：
+This repository provides three forms sharing the same provider pool design / 本仓库同时提供三种形态：
 
-1. **DeepSeek Harness native plugin (recommended) / dsh 原生插件（推荐）** — registers `balanced_search` / `balanced_fetch` as dsh tools **and** automatically takes over the built-in `web_search` / `web_fetch`, no Python required. / 既注册 `balanced_search` / `balanced_fetch` 两个 dsh 工具，**同时自动接管内置的 `web_search` / `web_fetch`**，无需 Python。
-2. **Generic MCP server / 通用 MCP 服务器** — exposes `search` / `fetch` over stdio via `server.py` for any MCP client. / 通过 `server.py` 以 stdio 方式暴露 `search` / `fetch`，可供任意 MCP 客户端使用。
+1. **DeepSeek Harness native plugin / dsh 原生插件** — registers `balanced_search` / `balanced_fetch` as dsh tools **and** automatically takes over the built-in `web_search` / `web_fetch`, no Python required. / 既注册 `balanced_search` / `balanced_fetch` 两个 dsh 工具，**同时自动接管内置的 `web_search` / `web_fetch`**，无需 Python。
+2. **OpenCode native plugin (OpenCode v2.6+)** — registers `balanced_search` / `balanced_fetch` tools, takes over the built-in `websearch` via a plugin search provider, and wraps built-in `webfetch` through the vendor pool while keeping native UI cards and permissions. / **OpenCode 原生插件（v2.6+）**：注册 `balanced_search` / `balanced_fetch` 工具，通过内置搜索提供商接管 `websearch`，并包装内置 `webfetch` 走厂商池抓取（保留原生搜索卡片、权限与回退逻辑）。
+3. **Generic MCP server / 通用 MCP 服务器** — exposes `search` / `fetch` over stdio via `server.py` for any MCP client. / 通过 `server.py` 以 stdio 方式暴露 `search` / `fetch`，可供任意 MCP 客户端使用。
+
+> **One package, two runtimes / 同一份代码同时兼容 DSH 与 OpenCode：** `package.json` 的 `exports["."]` 指向 DSH 入口 `index.js`；`exports["./server"]` 指向 OpenCode 入口 `opencode/index.js`。DSH 的 Cordis loader 读取前者，OpenCode 的服务端加载器优先读取后者，互不干扰，也不需要安装 `@opencode/plugin` 依赖。
 
 ## Features / 功能
 
@@ -45,22 +48,29 @@ TINYFISH_API_KEY=...
 
 Free-tier figures are as of 2026-10-22 and change often — always check the vendor's pricing page. / 以上免费额度为 2026-10-22 的快照，各家随时可能调整，请以官方定价页为准。
 
-The dsh native plugin reads process environment variables directly. The Python MCP server also loads a `.env` file in the same directory. / dsh 原生插件直接读取进程环境变量；Python MCP 服务器还会自动读取同目录下的 `.env` 文件。
+The dsh native plugin reads process environment variables directly (dsh loads `~/.dsh/.env` into `process.env`). The OpenCode plugin additionally supports reading keys from a local dotenv file via the `envFile` option or `BALANCED_SEARCH_ENV_FILE` (useful when launching OpenCode Desktop from a GUI icon without shell env vars). The Python MCP server also loads a `.env` file in the same directory. / dsh 原生插件直接读取进程环境变量；OpenCode 插件额外支持通过 `envFile` 选项或 `BALANCED_SEARCH_ENV_FILE` 读取本地 dotenv 文件（方便从桌面图标启动 OpenCode、读不到 shell 环境变量时使用）；Python MCP 服务器也会自动读取同目录下的 `.env`。
+
+### Key resolution precedence (OpenCode) / Key 读取优先级（OpenCode）
+
+低优先级到高优先级（后写覆盖先写）：`envFile` 指定的文件 → `process.env` 环境变量 → 插件 `options.keys`。密钥只会放进请求头，绝不会写入日志、工具输出或仓库文件。
 
 ## Directory Structure / 目录结构
 
 | File / 文件 | Description / 说明 |
 |---|---|
-| `index.js` | dsh native plugin entry; registers `balanced_search` / `balanced_fetch` and the `ctx.web` provider `balanced` / dsh 原生插件入口：注册两个工具，并向 `ctx.web` 注册 `balanced` provider |
-| `cordis.patch.yml` | dsh bundle config layer; inserts the plugin and pins the `web` row to the `balanced` provider / dsh bundle 配置层：插入插件，并把 `web` 行钉到 `balanced` provider |
-| `package.json` | dsh bundle manifest / dsh bundle 声明 |
+| `lib/core.js` | Shared zero-dependency provider pool, adapters, `Balancer`, and key/env-file resolution / 共享的六厂商适配器、轮询与故障切换池、Key 与 dotenv 读取逻辑 |
+| `index.js` | dsh native plugin entry (`exports["."]`); registers `balanced_search` / `balanced_fetch` and the `ctx.web` provider `balanced` / dsh 原生插件入口 |
+| `opencode/index.js` | OpenCode server plugin entry (`exports["./server"]`); registers `balanced_search`/`balanced_fetch`, `websearch` provider, and `webfetch` takeover / OpenCode 原生插件入口 |
+| `cordis.patch.yml` | dsh bundle config layer; inserts the plugin and pins the `web` row to the `balanced` provider / dsh bundle 配置层 |
+| `package.json` | Dual-runtime manifest (`dsh` bundle + `exports["./server"]` for OpenCode) / 双平台包声明 |
 | `server.py` | Generic MCP server (stdio); exposes `search` / `fetch` / 通用 MCP server |
 | `providers.py` | Python providers + round-robin / failover / Python 版 API 客户端与轮换 |
 | `scripts/probe.mjs` | Probe a single vendor in isolation through the real plugin code / 通过真实插件代码单独探测试某一家厂商 |
+| `tests/run-tests.mjs` | Offline unit tests (mocked fetch, zero keys needed) / 离线单元测试 |
 | `requirements.txt` | Python MCP server dependencies / Python MCP 服务器依赖 |
 | `.env.example` | Template for all six API keys (copy to `.env`) / 六个 API key 的配置模板（复制为 `.env`） |
 | `API_KEYS.md` | Where to register the six APIs and get keys / 六个 API 的注册与 key 领取说明 |
-| `.gitignore` | Excludes `.env`, virtualenvs, caches / 排除本地敏感与缓存文件 |
+| `.gitignore` | Excludes `.env`, local secrets, eval data, virtualenvs, caches / 排除本地密钥与缓存文件 |
 
 ## Install as a dsh Plugin / 安装为 dsh 插件
 
@@ -98,6 +108,119 @@ The takeover needs at least one of `KEENABLE_API_KEY` / `EXA_API_KEY` / `TAVILY_
 ### Opting out / 取消接管
 
 A user's own `~/.dsh/profiles/<profile>/cordis.patch.yml` is applied *after* every bundle layer, so the pin can be overridden or removed there — restoring dsh's shipped `deepseek-official` search / `http` fetch while keeping the two extra tools. / 用户自己的 `cordis.patch.yml` 在**所有** bundle 层之后应用，因此可以在那里覆盖或删除这两行，恢复 dsh 自带的 provider，同时保留两个额外工具。
+
+## Install as an OpenCode Plugin / 安装为 OpenCode 插件
+
+要求 / Requirements：**OpenCode v2.6+**（本插件使用 OpenCode v2 的 `Plugin` 服务端接口：`ctx.tool.transform` / `ctx.websearch.transform` / `ctx.options`，不支持 OpenCode 1.x 的 V1 插件接口）。不需要 Python，也不需要额外安装 npm 依赖。
+
+### 1. Install from GitHub / 从 GitHub 安装
+
+```sh
+# If you have the opencode CLI on PATH:
+opencode plugin add github:tianmingwan/dsh-balanced-search
+```
+
+Or edit `~/.config/opencode/opencode.jsonc` directly (works for both OpenCode Desktop and CLI) / 或直接编辑 `~/.config/opencode/opencode.jsonc`（对图形桌面客户端和命令行都生效）：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "github:tianmingwan/dsh-balanced-search"
+    // Or a local checkout: "/absolute/path/to/dsh-balanced-search"
+  ]
+}
+```
+
+### 2. Configure your search API keys / 配置搜索 API Key（不写进公开仓库）
+
+We recommend keeping keys in a **private local file** with `0600` permissions (never commit them to any repository) / 推荐把密钥放在**本地私有文件**里（权限设为 `0600`，绝不提交到任何仓库）：
+
+**Method A — `envFile` option (recommended for Desktop + CLI, works without shell env vars) / 方式 A：`envFile` 选项（桌面图标和终端启动都能读到，推荐）**
+
+Create `~/.config/opencode/balanced-search.env` (or copy from `~/.dsh/.env` if you already use this plugin in dsh — keys are shared):
+
+```sh
+mkdir -p ~/.config/opencode
+# Put at least one (or all six) KEY=value lines in this file:
+cat > ~/.config/opencode/balanced-search.env << 'EOF'
+EXA_API_KEY=your-exa-key
+TAVILY_API_KEY=your-tavily-key
+KEENABLE_API_KEY=your-keenable-key
+FIRECRAWL_API_KEY=your-firecrawl-key
+ANYSEARCH_API_KEY=your-anysearch-key
+TINYFISH_API_KEY=your-tinyfish-key
+EOF
+chmod 600 ~/.config/opencode/balanced-search.env
+```
+
+Then point the plugin at it in `~/.config/opencode/opencode.jsonc` / 在配置中指向该文件：
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "github:tianmingwan/dsh-balanced-search",
+      "options": {
+        "envFile": "~/.config/opencode/balanced-search.env"
+      }
+    }
+  ]
+}
+```
+
+**Method B — OpenCode `options.keys` with `{env:...}` substitution / 方式 B：通过 `{env:...}` 引用环境变量**
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "github:tianmingwan/dsh-balanced-search",
+      "options": {
+        "keys": {
+          "EXA_API_KEY": "{env:EXA_API_KEY}",
+          "TAVILY_API_KEY": "{env:TAVILY_API_KEY}"
+        }
+      }
+    }
+  ]
+}
+```
+
+> ⚠️ Note: `{env:VAR}` reads from the OpenCode process environment. If you start OpenCode Desktop by clicking an icon, GUI apps usually do **not** inherit `~/.bashrc` variables — Method A (`envFile`) is the most reliable for both GUI and terminal.
+> 注意：`{env:...}` 读的是 OpenCode 进程环境变量。如果通过桌面图标启动，图形应用通常读不到 `~/.bashrc` 里的变量，因此桌面/终端混用推荐方式 A。
+
+**Method C — plain shell environment variables / 方式 C：普通环境变量**
+
+Export the variables before starting OpenCode, or set OpenCode's built-in search env vars (`EXA_API_KEY`, `TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, `TINYFISH_API_KEY` are natively recognised by OpenCode too).
+
+### 3. How OpenCode integration works / OpenCode 下的接管原理
+
+| OpenCode surface | Behaviour after installing this plugin / 装插件后的行为 |
+|---|---|
+| `websearch` (built-in tool) | Automatically uses the `balanced` provider (Keenable / Exa / Tavily / Firecrawl / AnySearch / TinyFish round-robin + failover). Keeps OpenCode's native `websearch` permission rule and native search result card. / 自动默认走 `balanced` 池子，保留原生 `websearch` 权限和搜索卡片。 |
+| `webfetch` (built-in tool) | Markdown/text requests go through the vendor extraction pool (bypasses origin blocks / Cloudflare challenges from your local IP). `format: "html"`, missing keys, or pool failure fall back to OpenCode's native HTTP fetch. Keeps native `webfetch` permission and card. / markdown/文本抓取走厂商服务端池（绕过本机 IP 封锁），`html` 请求、未配 Key 或厂商全挂时自动回退原生直连抓取。 |
+| `balanced_search` (new tool) | Explicit controls: `query` (required), `max_results` (1–20, default 8), `time_range` (`day` / `week` / `month` / `year`). / 支持 `time_range` 时间范围与条数控制。 |
+| `balanced_fetch` (new tool) | Explicit controls: `url` (required), `max_chars` (default 30000, max 50000), `live` (bypass vendor cache). / 支持 `max_chars` 与 `live` 实时抓取开关。 |
+
+**Plugin options / 插件可选项**（放在 `options` 里）：
+- `envFile`: 本地 dotenv 文件路径（字符串或数组），支持 `~/` 前缀。
+- `keys`: 直接传 `{ KEENABLE_API_KEY: "...", ... }`（也可以用 `{env:...}`）。仅保存在内存里，不要写进会提交到 Git 的项目配置文件！
+- `takeoverWebsearch`: 默认 `true`；设为 `false` 则不接管内置 `websearch`（只提供 `balanced_search` / `balanced_fetch` 工具）。
+- `takeoverWebfetch`: 默认 `true`；设为 `false` 则不接管内置 `webfetch`。
+- `websearch.provider`（在 `opencode.jsonc` 顶层）：如果你显式写了 `"websearch": { "provider": "tavily" }`，OpenCode 用户配置优先于插件默认值；想指定池子可设为 `"balanced"`，不写则由插件默认设为 `"balanced"`。
+
+### 4. Reload OpenCode after config change / 修改配置后重载
+
+OpenCode 会监听配置文件变化自动重载；如果改了 `opencode/index.js` 等未被监听的本地依赖文件，重启 OpenCode 图形客户端，或重启后台服务即可。OpenCode Desktop 用户也可以在 **Settings → Extensions → Plugins** 看到插件状态。
+
+### 5. Verify / 验证
+
+在 OpenCode 对话里让它搜索一个近期新闻，或者观察工具调用卡片显示 **`Web Search via Balanced`**，就说明内置 `websearch` 已经走我们的均衡池了。也可以用单元测试验证逻辑（离线，不需要任何 key）：
+
+```sh
+node tests/run-tests.mjs
+```
 
 ## Use as a Generic MCP Server / 作为通用 MCP 服务器使用
 

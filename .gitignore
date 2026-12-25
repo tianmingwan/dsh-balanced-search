@@ -13,6 +13,17 @@ env/
 .env
 .env.*
 !.env.example
+*.env
+*.key
+secrets/
+*.local.json
+opencode.local.json
+
+# Local eval / benchmark artifacts (untracked local research)
+eval/
+
+# Node
+node_modules/
 
 # OS / editor
 .DS_Store

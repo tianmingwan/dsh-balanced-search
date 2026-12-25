@@ -1,17 +1,20 @@
 {
   "name": "dsh-balanced-search",
-  "version": "0.5.0",
-  "description": "Balanced web search for DeepSeek Harness: Keenable / Exa / Tavily / Firecrawl / AnySearch / TinyFish round-robin search and fetch with automatic failover. Registers balanced_search / balanced_fetch as dsh tools, takes the built-in web_search / web_fetch over through the ctx.web seam, and renders the two tools with an official-style card (plus a 'balanced' suffix) from a client half.",
+  "version": "0.6.0",
+  "description": "Balanced web search and fetch plugin for DeepSeek Harness (dsh) and OpenCode: Keenable / Exa / Tavily / Firecrawl / AnySearch / TinyFish round-robin pool with automatic failover, built-in web_search / webfetch takeover, balanced_search / balanced_fetch tools, and an official-style dsh tool card.",
   "type": "module",
   "main": "index.js",
   "exports": {
     ".": "./index.js",
+    "./server": "./opencode/index.js",
     "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "lib/core.js",
     "lib/client.js",
+    "opencode/index.js",
     "cordis.patch.yml",
     "server.py",
     "providers.py",
@@ -34,7 +37,9 @@
     "tavily",
     "firecrawl",
     "anysearch",
-    "tinyfish"
+    "tinyfish",
+    "opencode-plugin",
+    "opencode"
   ],
   "license": "MIT",
   "repository": {
@@ -55,5 +60,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "scripts": {
+    "test": "node tests/run-tests.mjs"
   }
 }
